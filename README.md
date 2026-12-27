@@ -1,6 +1,6 @@
 # Clean_SC for AviSynth+
 
-シーンチェンジの直後と直前に残る、つなぎ目の乱れたコマを隣のコマに置き換えるプラグインです。スクリプト関数 `Clean_SC` を C++ で書き直しました。`Dup1`（2.32a）も同じ DLL に入っているので、`Dup1.dll` は要りません。
+シーンチェンジの直後と直前に残る、つなぎ目の乱れたコマを隣のコマに置き換えるプラグインです。「ちょっとだけ」氏（tyottoenc）のスクリプト関数 [Clean_SC](http://tyottoenc.blog.fc2.com/blog-entry-7.html) を C++ で書き直しました。`Dup1`（2.32a）も同じ DLL に入っているので、`Dup1.dll` は要りません。
 
 64bit 版の AviSynth+ 3.6 以降で使います。動作は Wine 上の AviSynth+ 3.7.6 で確認しました。実機の Windows では未確認です。
 
@@ -59,13 +59,15 @@ Linux で `./build-linux-cross.sh` を実行します。clang と、cargo-xwin �
 
 ## ライセンス
 
-GPL v2（`LICENSE`）。`Dup1` は Donald Graft 氏の作で、Klaus Post、Fizick、Massimo Ciacci（max73）、tartak の各氏が改良したものです。各氏による版ではないので、不具合はこのリポジトリへお知らせください。
+GPL v2（`LICENSE`）。`Dup1` は Donald Graft 氏の作で、Klaus Post、Fizick、Massimo Ciacci（max73）、tartak の各氏が改良したものです。
 
-`Clean_SC` の元の関数の作者は分かっていません。ご存じの方は Issues で教えてください。
+元の `Clean_SC` は「ちょっとだけ」氏が 2015 年に[ブログ](http://tyottoenc.blog.fc2.com/blog-entry-7.html)で公開したスクリプト関数です（[AviSynth wiki の紹介](http://www.avisynth.nl/index.php/Clean_SC)）。
+
+どちらも原作者による版ではないので、不具合はこのリポジトリへお知らせください。
 
 # English
 
-An AviSynth+ plugin that cleans up the frames next to a scene change. A frame right after or right before the change that only differs from its neighbour by residue is replaced with that neighbour. It is a C++ version of the script function `Clean_SC`, and it includes `Dup1` 2.32a, so `Dup1.dll` is not needed.
+An AviSynth+ plugin that cleans up the frames next to a scene change. A frame right after or right before the change that only differs from its neighbour by residue is replaced with that neighbour. It is a C++ version of the script function [Clean_SC](http://www.avisynth.nl/index.php/Clean_SC) by tyottoenc, and it includes `Dup1` 2.32a, so `Dup1.dll` is not needed.
 
 Unpack the zip from [Releases](https://github.com/DeepRegular/Clean_SC/releases) and copy `x64/Clean_SC.dll` to `plugins64+`. Remove any script function named `Clean_SC`, because it takes precedence over an autoloaded plugin. If you cannot, call `Clean_SC_Clean_SC()` instead.
 
@@ -86,4 +88,4 @@ With default settings the output was identical to the script function on the TV 
 
 Needs 64-bit AviSynth+ 3.6 or later. Tested with AviSynth+ 3.7.6 under Wine, not yet on a real Windows machine.
 
-Licensed under GPL v2. `Dup1` is by Donald Graft, with changes by Klaus Post, Fizick, Massimo Ciacci (max73) and tartak. This is not a release by them. The author of the original `Clean_SC` function is unknown to us; if you know, please open an issue.
+Licensed under GPL v2. `Dup1` is by Donald Graft, with changes by Klaus Post, Fizick, Massimo Ciacci (max73) and tartak. The original `Clean_SC` script function was published by tyottoenc on [their blog](http://tyottoenc.blog.fc2.com/blog-entry-7.html) in 2015. This is not a release by any of the original authors.
