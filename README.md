@@ -51,6 +51,8 @@ Dup1(clip, float threshold=3.0, bool chroma=true, bool show=false, bool copy=tru
 | 重い前処理つき 400 コマ、1 スレッド | 2.99 秒 | 3.70 秒 | 3.08 秒 |
 | 重い前処理つき 400 コマ、`Prefetch(4)` | 0.89 秒 | 1.42 秒 | 0.94 秒 |
 
+輝度差とブロックごとの差の計算には、CPU に合わせて SSE4.1・AVX・AVX2 を自動で使います。結果はどれでも同じです。
+
 上流のコマを 16 枚以上（スレッドが多いときはスレッド数＋4 枚）保持するので、その分のメモリーを使います。
 
 ## ビルド
@@ -80,7 +82,7 @@ Clean_SC(clip, float b_diff_th=20.0, float b_dup_th=5.0, float d_diff_th=8.0, fl
 - `luma_boundary`: frames with an average luma below this use the `d_` values, the others the `b_` values.
 - `show_mode`: anything but 0 draws the measured values and the decision on the picture.
 
-Input is planar YUV or Y, 8 to 16 bits. Thresholds are always in 8-bit units. It runs in parallel under `Prefetch`.
+Input is planar YUV or Y, 8 to 16 bits. Thresholds are always in 8-bit units. It runs in parallel under `Prefetch`, with SSE4.1, AVX or AVX2 picked to suit the CPU.
 
 `Dup1` takes the same arguments as the original, on YV12 and YUY2. `blend=true` and `copy=true, show=true`, which did not work in the original x64 build, work here. It runs serialized.
 

@@ -4,6 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include "avisynth.h"
+#include "kernels.h"
+
+inline const SumKernel* pick_sums(int cpu) {
+  return cpu & CPUF_AVX2 ? &sums_avx2 : cpu & CPUF_AVX ? &sums_avx : cpu & CPUF_SSE4_1 ? &sums_sse41 : nullptr;
+}
 
 // Sum of absolute differences and signed sum of differences over one block.
 template <typename T>

@@ -9,7 +9,6 @@
 // version 2. It comes WITHOUT ANY WARRANTY. See LICENSE.
 
 #include <windows.h>
-#include <immintrin.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -56,63 +55,6 @@ uint64_t sum_c(const uint8_t* a, ptrdiff_t pa, int w, int h) {
   return sum;
 }
 
-#define AVX2 __attribute__((target("avx2")))
-
-AVX2 inline uint64_t hsum64(__m256i v) {
-  const __m128i s = _mm_add_epi64(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1));
-  return uint64_t(_mm_cvtsi128_si64(s)) + uint64_t(_mm_cvtsi128_si64(_mm_unpackhi_epi64(s, s)));
-}
-
-AVX2 inline __m256i load(const uint8_t* p) {
-  return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
-}
-
-AVX2 uint64_t sad8_avx2(const uint8_t* a, ptrdiff_t pa, const uint8_t* b, ptrdiff_t pb, int w, int h) {
-  __m256i s0 = _mm256_setzero_si256(), s1 = s0;
-  uint64_t tail = 0;
-  for (int y = 0; y < h; y++, a += pa, b += pb) {
-    int x = 0;
-    for (; x + 64 <= w; x += 64) {
-      s0 = _mm256_add_epi64(s0, _mm256_sad_epu8(load(a + x), load(b + x)));
-      s1 = _mm256_add_epi64(s1, _mm256_sad_epu8(load(a + x + 32), load(b + x + 32)));
-    }
-    for (; x + 32 <= w; x += 32) s0 = _mm256_add_epi64(s0, _mm256_sad_epu8(load(a + x), load(b + x)));
-    for (; x < w; x++) tail += std::abs(int(a[x]) - int(b[x]));
-  }
-  return hsum64(_mm256_add_epi64(s0, s1)) + tail;
-}
-
-AVX2 uint64_t sum8_avx2(const uint8_t* a, ptrdiff_t pa, int w, int h) {
-  const __m256i z = _mm256_setzero_si256();
-  __m256i s0 = z;
-  uint64_t tail = 0;
-  for (int y = 0; y < h; y++, a += pa) {
-    int x = 0;
-    for (; x + 32 <= w; x += 32) s0 = _mm256_add_epi64(s0, _mm256_sad_epu8(load(a + x), z));
-    for (; x < w; x++) tail += a[x];
-  }
-  return hsum64(s0) + tail;
-}
-
-AVX2 uint64_t sad16_avx2(const uint8_t* a, ptrdiff_t pa, const uint8_t* b, ptrdiff_t pb, int w, int h) {
-  const __m256i z = _mm256_setzero_si256();
-  uint64_t sum = 0;
-  for (int y = 0; y < h; y++, a += pa, b += pb) {
-    __m256i s = z;
-    int x = 0;
-    for (; x + 16 <= w; x += 16) {
-      const __m256i p = load(a + 2 * x), q = load(b + 2 * x);
-      const __m256i d = _mm256_or_si256(_mm256_subs_epu16(p, q), _mm256_subs_epu16(q, p));
-      s = _mm256_add_epi32(s, _mm256_add_epi32(_mm256_unpacklo_epi16(d, z), _mm256_unpackhi_epi16(d, z)));
-    }
-    sum += hsum64(_mm256_add_epi64(_mm256_unpacklo_epi32(s, z), _mm256_unpackhi_epi32(s, z)));
-    const uint16_t* p = reinterpret_cast<const uint16_t*>(a);
-    const uint16_t* q = reinterpret_cast<const uint16_t*>(b);
-    for (; x < w; x++) sum += std::abs(int(p[x]) - int(q[x]));
-  }
-  return sum;
-}
-
 struct Metric { double value = 0; int x = 0, y = 0; };
 
 // ---------------------------------------------------------------- the filter
@@ -124,7 +66,7 @@ class CleanSC : public GenericVideoFilter {
   Param bright, dark;
   float boundary, least;                      // least: nothing happens unless a difference exceeds this
   int show, last, shift;                      // shift: bits above 8
-  bool avx2;
+  const SumKernel* simd;                      // null: portable code
   double area;
   // Sums per frame, shared by all threads. The values depend on the frame number only, so a race
   // can at worst compute the same number twice.
@@ -145,9 +87,9 @@ class CleanSC : public GenericVideoFilter {
   uint64_t raw_sad(const PVideoFrame& a, const PVideoFrame& b) const {
     const uint8_t *p = a->GetReadPtr(PLANAR_Y), *q = b->GetReadPtr(PLANAR_Y);
     const int pp = a->GetPitch(PLANAR_Y), pq = b->GetPitch(PLANAR_Y);
-    if (vi.ComponentSize() == 1)
-      return (avx2 ? sad8_avx2 : sad_c<uint8_t>)(p, pp, q, pq, vi.width, vi.height);
-    return (avx2 ? sad16_avx2 : sad_c<uint16_t>)(p, pp, q, pq, vi.width, vi.height);
+    const int deep = vi.ComponentSize() - 1;
+    const auto sum = simd ? simd->sad[deep] : deep ? sad_c<uint16_t> : sad_c<uint8_t>;
+    return sum(p, pp, q, pq, vi.width, vi.height);
   }
   float scale(uint64_t v) const { return float(double(v) / area); }
 
@@ -170,8 +112,8 @@ class CleanSC : public GenericVideoFilter {
       const PVideoFrame p = fr(n);
       const uint8_t* s = p->GetReadPtr(PLANAR_Y);
       const int pitch = p->GetPitch(PLANAR_Y);
-      if (vi.ComponentSize() == 1) v = (avx2 ? sum8_avx2 : sum_c<uint8_t>)(s, pitch, vi.width, vi.height);
-      else v = sum_c<uint16_t>(s, pitch, vi.width, vi.height);
+      const int deep = vi.ComponentSize() - 1;
+      v = (simd ? simd->sum[deep] : deep ? sum_c<uint16_t> : sum_c<uint8_t>)(s, pitch, vi.width, vi.height);
       luma[n].store(v, std::memory_order_relaxed);
     }
     return scale(v);
@@ -182,6 +124,7 @@ class CleanSC : public GenericVideoFilter {
   template <typename T>
   Metric metric(const PVideoFrame& a, const PVideoFrame& b, double limit) const {
     Metric m;
+    const auto add = simd ? simd->block[sizeof(T) - 1] : add_block<T>;
     const int w = vi.width, h = vi.height, size = int(sizeof(T));
     const int xb = (w + BLK - 1) / BLK, yb = (h + BLK - 1) / BLK;
     const bool chroma = !vi.IsY();
@@ -199,14 +142,14 @@ class CleanSC : public GenericVideoFilter {
         uint32_t sum = 0; int32_t sig = 0;
         const int x = j * BLK, y = i * BLK;
         // Dup1 leaves the last 32 columns and lines of luma out, whatever the frame size is.
-        add_block<T>(pa[0] + y * ta[0] + x * size, ta[0], pb[0] + y * tb[0] + x * size, tb[0],
-                     std::min(BLK, w - BLK - x), std::min(BLK, h - BLK - y), sum, sig);
+        add(pa[0] + y * ta[0] + x * size, ta[0], pb[0] + y * tb[0] + x * size, tb[0],
+            std::min(BLK, w - BLK - x), std::min(BLK, h - BLK - y), sum, sig);
         if (chroma) {
           uint32_t cs = 0; int32_t cg = 0;
           const int cx = x >> sx, cy = y >> sy;
           for (int p = 1; p < 3; p++)
-            add_block<T>(pa[p] + cy * ta[p] + cx * size, ta[p], pb[p] + cy * tb[p] + cx * size, tb[p],
-                         std::min(BLK >> sx, cw - cx), std::min(BLK >> sy, ch - cy), cs, cg);
+            add(pa[p] + cy * ta[p] + cx * size, ta[p], pb[p] + cy * tb[p] + cx * size, tb[p],
+                std::min(BLK >> sx, cw - cx), std::min(BLK >> sy, ch - cy), cs, cg);
           sum += cs >> down; sig += cg / (1 << down);
         }
         const double v = double(sum / 2 + 2 * uint32_t(std::abs(sig))) / (1 << shift) * 100.0 / NORM;
@@ -293,7 +236,7 @@ public:
       if (!(t >= 0 && t <= 100)) env->ThrowError("Clean_SC: b_dup_th and d_dup_th must be 0.0-100.0");
     last = vi.num_frames - 1;
     shift = vi.BitsPerComponent() - 8;
-    avx2 = opt != 0 && (env->GetCPUFlags() & CPUF_AVX2);
+    simd = opt != 0 ? pick_sums(env->GetCPUFlags()) : nullptr;
     area = double(vi.width) * vi.height * (1 << shift);
     least = std::min(bright.diff, dark.diff);
     keep_frames(0);

@@ -57,11 +57,13 @@ class Dup1 : public GenericVideoFilter {
   int xblocks, yblocks;
   std::vector<uint32_t> abs_sum;
   std::vector<int32_t> sig_sum;
+  const SumKernel* simd;   // null: portable code
   FrameInfo cache[MAX_COPIES + 2];
   int cache_count = 0, useframe = -1, last_n = -1;
   PVideoFrame copyframe;
 
   void block_sums(const PVideoFrame& a, const PVideoFrame& b) {
+    const auto add = simd ? simd->block[0] : add_block<uint8_t>;
     std::fill(abs_sum.begin(), abs_sum.end(), 0u);
     std::fill(sig_sum.begin(), sig_sum.end(), 0);
     // The border blocks take no part in the metric, so they are not computed.
@@ -75,18 +77,18 @@ class Dup1 : public GenericVideoFilter {
           const uint8_t* p = a->GetReadPtr() + y * ptrdiff_t(pa) + 2 * x;
           const uint8_t* q = b->GetReadPtr() + y * ptrdiff_t(pb) + 2 * x;
           const int w = std::min(2 * blk, a->GetRowSize() - 2 * x), h = std::min(blk, a->GetHeight() - y);
-          if (chroma) add_block<uint8_t>(p, pa, q, pb, w, h, s, g);
+          if (chroma) add(p, pa, q, pb, w, h, s, g);
           else
             for (int r = 0; r < h; r++, p += pa, q += pb)
               for (int c = 0; c < w; c += 2) { const int d = int(q[c]) - int(p[c]); s += std::abs(d); g += d; }
           continue;
         }
-        add_block<uint8_t>(a->GetReadPtr(PLANAR_Y) + y * ptrdiff_t(a->GetPitch(PLANAR_Y)) + x, a->GetPitch(PLANAR_Y),
+        add(a->GetReadPtr(PLANAR_Y) + y * ptrdiff_t(a->GetPitch(PLANAR_Y)) + x, a->GetPitch(PLANAR_Y),
                            b->GetReadPtr(PLANAR_Y) + y * ptrdiff_t(b->GetPitch(PLANAR_Y)) + x, b->GetPitch(PLANAR_Y),
                            std::min(blk, vi.width - blk - x), std::min(blk, vi.height - blk - y), s, g);
         if (chroma)
           for (int p : {PLANAR_U, PLANAR_V})
-            add_block<uint8_t>(a->GetReadPtr(p) + y / 2 * ptrdiff_t(a->GetPitch(p)) + x / 2, a->GetPitch(p),
+            add(a->GetReadPtr(p) + y / 2 * ptrdiff_t(a->GetPitch(p)) + x / 2, a->GetPitch(p),
                                b->GetReadPtr(p) + y / 2 * ptrdiff_t(b->GetPitch(p)) + x / 2, b->GetPitch(p),
                                std::min(blk / 2, vi.width / 2 - x / 2), std::min(blk / 2, vi.height / 2 - y / 2), s, g);
       }
@@ -176,7 +178,8 @@ public:
   Dup1(PClip c, double _threshold, bool _chroma, bool _show, bool _copy, int _maxcopies, bool _blend, bool _debug,
        const char* log, int _blk, IScriptEnvironment* env)
       : GenericVideoFilter(c), threshold(_threshold), chroma(_chroma), show(_show), copy(_copy),
-        maxcopies(_maxcopies), blend(_blend), debug(_debug), blk(_blk) {
+        maxcopies(_maxcopies), blend(_blend), debug(_debug), blk(_blk),
+        simd(pick_sums(env->GetCPUFlags())) {
     if (!vi.IsYUY2() && !vi.IsYV12()) env->ThrowError("Dup1: requires YUY2 or YV12 source");
     if (maxcopies > MAX_COPIES) env->ThrowError("Dup1: maxcopies must be <= 20");
     if (maxcopies < 0) env->ThrowError("Dup1: maxcopies must be >= 0");
